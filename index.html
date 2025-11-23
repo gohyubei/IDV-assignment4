@@ -1,1 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Adversarial Robustness Heatmap</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 40px 20px;
+    }
+    .container {
+      max-width: 1200px;
+      width: 100%;
+      background: radial-gradient(circle at top left, #1f2937 0, #020617 55%);
+      border-radius: 18px;
+      box-shadow: 0 24px 80px rgba(0,0,0,0.6);
+      padding: 24px 28px 32px;
+      box-sizing: border-box;
+    }
+    h1 { margin: 0; font-size: 24px; letter-spacing: .03em; }
+    .subtitle { margin-top: 6px; margin-bottom: 16px; font-size: 13px; color: #9ca3af; }
+    .legend-title { font-size: 11px; text-transform: uppercase; letter-spacing: .15em; fill: #9ca3af; }
+    svg { width: 100%; height: auto; font-size: 11px; }
+    .axis text { fill: #d1d5db; }
+    .axis path, .axis line { stroke: #4b5563; stroke-width: .6; }
+    .cell { cursor: pointer; stroke-width: 1px; stroke: transparent; }
+    .tooltip {
+      position: absolute; pointer-events: none; background: rgba(15,23,42,.96); color: #f9fafb;
+      padding: 8px 10px; border-radius: 8px; font-size: 11px; line-height: 1.5;
+      box-shadow: 0 12px 30px rgba(0,0,0,.5); border: 1px solid rgba(148,163,184,.6);
+      opacity: 0; transform: translate(-50%,-120%); white-space: nowrap; z-index: 10;
+    }
+    .tooltip .label { color: #9ca3af; text-transform: uppercase; letter-spacing: .12em; font-size: 10px; }
+    .tooltip .value { font-weight: 600; font-size: 12px; }
+    .caption-row { margin-top: 14px; font-size: 11px; color: #9ca3af; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .caption-row span.highlight { color: #f97316; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Model Defence Success Rates against Adversarial Attacks</h1>
+    <div class="subtitle">Each cell shows success rates (%) of a training method under a specific attack. </div>
+    <svg id="heatmap"></svg>
+    <div class="caption-row">
+      <span>Hover any cell to highlight its range and show numbers.</span>
+    </div>
+  </div>
+
+  <div class="tooltip" id="tooltip">
+    <div class="label" id="tooltip-label"></div>
+    <div class="value" id="tooltip-value"></div>
+  </div>
+
+  <script>
+    // ---------- DATA ----------
+    const rawData = {
+      "No Attack":{"ERM":94.85,"DA":94.21,"PGDT":84.38,"TRADES":80.42,"MART":81.54,"RS":89.45,"IBP":48.4,"PRL":93.82,"TandT":94.23},
+      "TIFGSM":{"ERM":35.1,"DA":33.0,"PGDT":65.7,"TRADES":62.9,"MART":69.1,"RS":45.4,"IBP":40.2,"PRL":34.0,"TandT":92.8},
+      "MIFGSM":{"ERM":0.0,"DA":0.0,"PGDT":50.9,"TRADES":51.9,"MART":50.5,"RS":5.8,"IBP":38.1,"PRL":0.0,"TandT":92.8},
+      "DIFGSM":{"ERM":1.0,"DA":0.0,"PGDT":51.75,"TRADES":50.5,"MART":53.6,"RS":4.1,"IBP":38.1,"PRL":3.1,"TandT":92.8},
+      "VMIFGSM":{"ERM":0.0,"DA":0.0,"PGDT":51.1,"TRADES":50.9,"MART":51.9,"RS":4.1,"IBP":38.1,"PRL":0.0,"TandT":93.9},
+      "TPGD":{"ERM":38.1,"DA":39.2,"PGDT":69.3,"TRADES":69.1,"MART":70.1,"RS":48.5,"IBP":50.0,"PRL":28.9,"TandT":91.8},
+      "FGSM":{"ERM":29.9,"DA":25.8,"PGDT":57.95,"TRADES":54.6,"MART":61.9,"RS":28.9,"IBP":38.1,"PRL":25.8,"TandT":93.8},
+      "RFGSM":{"ERM":0.0,"DA":0.0,"PGDT":49.15,"TRADES":50.4,"MART":48.5,"RS":3.7,"IBP":38.1,"PRL":0.0,"TandT":90.0},
+      "BIM":{"ERM":0.0,"DA":0.0,"PGDT":52.0,"TRADES":57.2,"MART":47.4,"RS":2.1,"IBP":38.1,"PRL":0.0,"TandT":90.7},
+      "FAB":{"ERM":1.0,"DA":2.1,"PGDT":43.0,"TRADES":46.4,"MART":40.2,"RS":5.3,"IBP":38.1,"PRL":4.1,"TandT":90.1},
+      "CW":{"ERM":0.0,"DA":0.0,"PGDT":32.2,"TRADES":35.1,"MART":29.9,"RS":1.0,"IBP":40.2,"PRL":1.0,"TandT":92.9},
+      "UPGD":{"ERM":0.0,"DA":0.0,"PGDT":49.85,"TRADES":50.5,"MART":49.8,"RS":5.1,"IBP":38.1,"PRL":0.0,"TandT":93.8},
+      "FFGSM":{"ERM":19.6,"DA":23.7,"PGDT":60.55,"TRADES":55.7,"MART":66.0,"RS":33.0,"IBP":42.3,"PRL":29.9,"TandT":92.8},
+      "Jitter":{"ERM":11.3,"DA":12.4,"PGDT":48.15,"TRADES":47.4,"MART":49.5,"RS":34.0,"IBP":39.2,"PRL":24.7,"TandT":90.7},
+      "PGD":{"ERM":0.0,"DA":0.0,"PGDT":57.4,"TRADES":54.6,"MART":60.8,"RS":7.2,"IBP":40.2,"PRL":0.0,"TandT":91.8},
+      "EOTPGD":{"ERM":0.0,"DA":0.0,"PGDT":50.1,"TRADES":50.3,"MART":50.5,"RS":3.0,"IBP":38.1,"PRL":0.0,"TandT":90.7},
+      "APGD":{"ERM":0.0,"DA":0.0,"PGDT":48.4,"TRADES":51.0,"MART":46.4,"RS":1.0,"IBP":38.1,"PRL":0.0,"TandT":90.7},
+      "NIFGSM":{"ERM":0.0,"DA":0.0,"PGDT":57.95,"TRADES":56.7,"MART":59.8,"RS":7.2,"IBP":38.1,"PRL":1.0,"TandT":92.8},
+      "SiniFGSM":{"ERM":4.1,"DA":1.0,"PGDT":59.0,"TRADES":56.7,"MART":61.9,"RS":23.7,"IBP":38.1,"PRL":12.4,"TandT":93.7},
+      "VNIFGSM":{"ERM":0.0,"DA":0.0,"PGDT":50.45,"TRADES":53.0,"MART":48.5,"RS":5.1,"IBP":38.1,"PRL":0.0,"TandT":92.9},
+      "APGDT":{"ERM":0.0,"DA":0.0,"PGDT":40.9,"TRADES":44.3,"MART":38.1,"RS":0.0,"IBP":38.1,"PRL":0.0,"TandT":88.7},
+      "Square":{"ERM":0.0,"DA":1.0,"PGDT":50.4,"TRADES":54.0,"MART":47.4,"RS":3.1,"IBP":38.1,"PRL":2.1,"TandT":88.08},
+      "Add Gaussian Noise":{"ERM":25.8,"DA":43.3,"PGDT":79.1,"TRADES":78.4,"MART":80.4,"RS":74.2,"IBP":42.3,"PRL":45.4,"TandT":87.6},
+      "OnePixel":{"ERM":79.4,"DA":83.5,"PGDT":78.05,"TRADES":74.2,"MART":82.5,"RS":83.5,"IBP":42.5,"PRL":80.4,"TandT":89.7},
+      "Pixle":{"ERM":0.0,"DA":0.0,"PGDT":12.55,"TRADES":11.3,"MART":14.4,"RS":1.0,"IBP":10.3,"PRL":0.0,"TandT":17.5},
+      "PGDL2":{"ERM":1.0,"DA":0.0,"PGDT":35.8,"TRADES":36.1,"MART":36.1,"RS":5.2,"IBP":36.1,"PRL":0.0,"TandT":92.9}
+    };
+
+    // ---------- SETUP ----------
+    const svg = d3.select("#heatmap");
+    const width = 1100, height = 620;
+    svg.attr("viewBox", `0 0 ${width} ${height}`);
+    const margin = { top: 70, right: 180, bottom: 120, left: 170 };
+    const innerWidth = width - margin.left - margin.right;
+    const innerHeight = height - margin.top - margin.bottom;
+
+    const attacks = Object.keys(rawData);
+    const methods = Object.keys(rawData[attacks[0]]);
+
+    // Flatten
+    const data = [];
+    attacks.forEach(a => methods.forEach(m => data.push({ attack: a, method: m, value: rawData[a][m] })));
+
+    // Scales
+    const xScale = d3.scaleBand().domain(methods).range([0, innerWidth]).padding(0.05);
+    const yScale = d3.scaleBand().domain(attacks).range([0, innerHeight]).padding(0.05);
+
+    // ----- DISCRETE COLORS (no gradient within range) -----
+    // Choose 5 fixed colors sampled from YlGnBu (can be any palette you like)
+    const bucketColors = [
+      d3.interpolateYlGnBu(0.15), // 0–20
+      d3.interpolateYlGnBu(0.35), // 20–40
+      d3.interpolateYlGnBu(0.55), // 40–60
+      d3.interpolateYlGnBu(0.75), // 60–80
+      d3.interpolateYlGnBu(0.95)  // 80–100
+    ];
+    // Thresholds: domain length = range length - 1 (5 buckets -> 4 thresholds)
+    const colorScale = d3.scaleThreshold()
+      .domain([20, 40, 60, 80])
+      .range(bucketColors);
+
+    // Buckets (shared with interactions & legend)
+    const legendRanges = [
+      { label: "0–20",   min: 0,  max: 20 },
+      { label: "20–40",  min: 20, max: 40 },
+      { label: "40–60",  min: 40, max: 60 },
+      { label: "60–80",  min: 60, max: 80 },
+      { label: "80–100", min: 80, max: 100 }
+    ];
+    function getRangeIndex(v){ if(v < 20) return 0; if(v < 40) return 1; if(v < 60) return 2; if(v < 80) return 3; return 4; }
+
+    // Axes
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    g.append("g")
+      .attr("class","axis x-axis")
+      .attr("transform",`translate(0,${innerHeight})`)
+      .call(d3.axisBottom(xScale))
+      .selectAll("text").attr("text-anchor","end").attr("transform","rotate(-45)").attr("dx","-0.6em").attr("dy","0.2em");
+    g.append("g").attr("class","axis y-axis").call(d3.axisLeft(yScale));
+    svg.append("text").attr("x", margin.left + innerWidth/2).attr("y", height - 55)
+      .attr("text-anchor","middle").attr("fill","#9ca3af").attr("font-size",12).text("Training Methods");
+    svg.append("text").attr("transform",`translate(24, ${margin.top + innerHeight/2}) rotate(-90)`)
+      .attr("text-anchor","middle").attr("fill","#9ca3af").attr("font-size",12).text("Attacks");
+
+    // Tooltip
+    const tooltip = d3.select("#tooltip");
+    const tooltipLabel = d3.select("#tooltip-label");
+    const tooltipValue = d3.select("#tooltip-value");
+    function showTooltip(event, d){
+      tooltipLabel.text(`${d.attack} • ${d.method}`);
+      tooltipValue.text(`${d.value.toFixed(2)}% accuracy`);
+      tooltip.style("left", `${event.pageX}px`).style("top", `${event.pageY - 10}px`)
+        .transition().duration(120).style("opacity", 1);
+    }
+    function hideTooltip(){ tooltip.transition().duration(150).style("opacity", 0); }
+
+    // Cells
+    const cells = g.selectAll(".cell-group")
+      .data(data.map(d => ({...d, rangeIndex: getRangeIndex(d.value)})))
+      .enter().append("g").attr("class","cell-group");
+
+    // Rects
+    cells.append("rect")
+      .attr("class","cell")
+      .attr("x", d => xScale(d.method))
+      .attr("y", d => yScale(d.attack))
+      .attr("rx", 4).attr("ry", 4)
+      .attr("width", xScale.bandwidth())
+      .attr("height", yScale.bandwidth())
+      .attr("fill", d => bucketColors[d.rangeIndex]) // discrete color per bucket
+      .attr("opacity", 0)
+      .on("mouseover", function(event, d){
+        d3.select(this).transition().duration(120).attr("stroke","#f97316").attr("stroke-width",2);
+
+        // Highlight same bucket; show numbers only for bucket (including zeros)
+        cells.selectAll("rect")
+          .transition().duration(120)
+          .attr("opacity", c => c.rangeIndex === d.rangeIndex ? 1 : 0.25);
+
+        cells.selectAll("text.cell-number")
+          .transition().duration(120)
+          .attr("opacity", c => c.rangeIndex === d.rangeIndex ? 1 : 0);
+
+        showTooltip(event, d);
+      })
+      .on("mousemove", showTooltip)
+      .on("mouseout", function(){
+        d3.select(this).transition().duration(160).attr("stroke","transparent").attr("stroke-width",1);
+        cells.selectAll("rect").transition().duration(160).attr("opacity", 1);
+        cells.selectAll("text.cell-number").transition().duration(160).attr("opacity", 0);
+        hideTooltip();
+      })
+      .transition().delay((d,i)=>i*4).duration(400).attr("opacity",1);
+
+    // Numbers (hidden by default; show on hover bucket; always show one decimal incl. 0.0)
+    const tinyFont = Math.max(9, Math.min(11, Math.floor(xScale.bandwidth() * 0.22)));
+    const valueToTextColor = v => (getRangeIndex(v) >= 3 ? "#f9fafb" : "#0f172a"); // darker text for low buckets, light for high
+    cells.append("text")
+      .attr("class","cell-number")
+      .attr("x", d => xScale(d.method) + xScale.bandwidth() - 4)
+      .attr("y", d => yScale(d.attack) + yScale.bandwidth() - 3)
+      .attr("text-anchor","end").attr("dominant-baseline","ideographic")
+      .style("font-size", `${tinyFont}px`).style("font-weight", 600)
+      .style("fill", d => valueToTextColor(d.value))
+      .text(d => d.value.toFixed(1))
+      .attr("opacity", 0);
+
+    // Legend (vertical, discrete blocks)
+    const legendX = width - margin.right + 30, legendY = margin.top + 20;
+    const legend = svg.append("g").attr("transform", `translate(${legendX},${legendY})`);
+    legend.append("text").attr("class","legend-title").attr("x",0).attr("y",-14).text("Success Rates (%)");
+    const legendItemWidth = 34, legendItemHeight = 12, legendItemSpacing = 16;
+
+    legendRanges.forEach((range, i) => {
+      const group = legend.append("g").attr("transform", `translate(0, ${i * (legendItemHeight + legendItemSpacing)})`);
+      group.append("rect")
+        .attr("width", legendItemWidth).attr("height", legendItemHeight)
+        .attr("rx",4).attr("ry",4)
+        .attr("fill", bucketColors[i])          // fixed color per range
+        .style("stroke","#4b5563").style("stroke-width", .8);
+      group.append("text")
+        .attr("x", legendItemWidth + 10).attr("y", legendItemHeight/2 + 3)
+        .attr("text-anchor","start").attr("dominant-baseline","middle")
+        .attr("fill","#9ca3af").attr("font-size",11)
+        .text(range.label);
+    });
+  </script>
+</body>
+</html>
 
